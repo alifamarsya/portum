@@ -28,6 +28,8 @@ class PimpinanDashboardController extends Controller
     /** Status tiket yang dianggap "aktif" (sedang dalam proses / antrian) */
     private const ACTIVE_STATUSES = [
         'Menunggu Verifikasi',
+        'Menunggu Disposisi',
+        'Dipending',
         'Dialokasikan',
         'Diverifikasi',
         'Didistribusikan',

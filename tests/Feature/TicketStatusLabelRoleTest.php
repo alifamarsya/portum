@@ -18,6 +18,7 @@ class TicketStatusLabelRoleTest extends TestCase
 
     protected User $pemohon;
     protected User $operator;
+    protected User $kadiv;
     protected User $kabagUmum;
     protected User $stafUmum;
     protected TicketCategory $category;
@@ -35,6 +36,7 @@ class TicketStatusLabelRoleTest extends TestCase
         // 2. Roles
         $roleUser = Role::firstOrCreate(['nama' => 'user'], ['label' => 'User']);
         $roleOperator = Role::firstOrCreate(['nama' => 'operator'], ['label' => 'Operator']);
+        $roleKadiv = Role::firstOrCreate(['nama' => 'kepala_divisi'], ['label' => 'Kepala Divisi']);
         $roleKabagUmum = Role::firstOrCreate(['nama' => 'bagian_umum'], ['label' => 'Bagian Umum & Rumah Tangga']);
         $roleStafUmum = Role::firstOrCreate(['nama' => 'uk_umum_rt'], ['label' => 'Unit Kerja Umum & RT']);
 
@@ -49,6 +51,13 @@ class TicketStatusLabelRoleTest extends TestCase
             'username' => 'operator_label_test',
             'nama_lengkap' => 'Operator Label Test',
             'role_id' => $roleOperator->id,
+        ]);
+
+        $this->kadiv = User::factory()->create([
+            'username' => 'kadiv_label_test',
+            'nama_lengkap' => 'Kadiv Label Test',
+            'role_id' => $roleKadiv->id,
+            'department_id' => null,
         ]);
 
         $this->kabagUmum = User::factory()->create([
@@ -80,6 +89,8 @@ class TicketStatusLabelRoleTest extends TestCase
     public function test_pemohon_status_labels(): void
     {
         $this->assertEquals('Diajukan', Ticket::mapStatusLabel('Menunggu Verifikasi', $this->pemohon));
+        $this->assertEquals('Menunggu Disposisi Kadiv', Ticket::mapStatusLabel('Menunggu Disposisi', $this->pemohon));
+        $this->assertEquals('Ditunda (Menunggu Keputusan)', Ticket::mapStatusLabel('Dipending', $this->pemohon));
         $this->assertEquals('Sedang Ditangani', Ticket::mapStatusLabel('Dialokasikan', $this->pemohon));
         $this->assertEquals('Sedang Ditangani', Ticket::mapStatusLabel('Diverifikasi', $this->pemohon));
         $this->assertEquals('Sedang Ditangani', Ticket::mapStatusLabel('Didistribusikan', $this->pemohon));
@@ -96,6 +107,8 @@ class TicketStatusLabelRoleTest extends TestCase
     public function test_operator_status_labels(): void
     {
         $this->assertEquals('Menunggu Verifikasi', Ticket::mapStatusLabel('Menunggu Verifikasi', $this->operator));
+        $this->assertEquals('Menunggu Disposisi Kadiv', Ticket::mapStatusLabel('Menunggu Disposisi', $this->operator));
+        $this->assertEquals('Dipending Kadiv', Ticket::mapStatusLabel('Dipending', $this->operator));
         $this->assertEquals('Diterima Operator', Ticket::mapStatusLabel('Dialokasikan', $this->operator));
         $this->assertEquals('Diterima Operator', Ticket::mapStatusLabel('Diverifikasi', $this->operator));
         $this->assertEquals('Sedang Ditangani', Ticket::mapStatusLabel('Didistribusikan', $this->operator));
@@ -111,15 +124,32 @@ class TicketStatusLabelRoleTest extends TestCase
     public function test_kabag_and_staff_status_labels(): void
     {
         // Kabag
+        $this->assertEquals('Menunggu Disposisi Kadiv', Ticket::mapStatusLabel('Menunggu Disposisi', $this->kabagUmum));
+        $this->assertEquals('Dipending Kadiv', Ticket::mapStatusLabel('Dipending', $this->kabagUmum));
         $this->assertEquals('Sedang Ditindaklanjuti Kabag', Ticket::mapStatusLabel('Dialokasikan', $this->kabagUmum));
         $this->assertEquals('Sedang Ditindaklanjuti Kabag', Ticket::mapStatusLabel('Diverifikasi', $this->kabagUmum));
         $this->assertEquals('Sedang Ditindaklanjuti', Ticket::mapStatusLabel('Didistribusikan', $this->kabagUmum));
         $this->assertEquals('Sedang Dikerjakan', Ticket::mapStatusLabel('Dalam Proses', $this->kabagUmum));
 
         // Staf
+        $this->assertEquals('Menunggu Disposisi Kadiv', Ticket::mapStatusLabel('Menunggu Disposisi', $this->stafUmum));
+        $this->assertEquals('Dipending Kadiv', Ticket::mapStatusLabel('Dipending', $this->stafUmum));
         $this->assertEquals('Sedang Ditindaklanjuti Kabag', Ticket::mapStatusLabel('Dialokasikan', $this->stafUmum));
         $this->assertEquals('Sedang Ditindaklanjuti', Ticket::mapStatusLabel('Didistribusikan', $this->stafUmum));
         $this->assertEquals('Sedang Dikerjakan', Ticket::mapStatusLabel('Dalam Proses', $this->stafUmum));
+    }
+
+    /**
+     * Test mapping status labels for Kadiv (cabang default / pimpinan).
+     */
+    public function test_kadiv_status_labels(): void
+    {
+        $this->assertEquals('Menunggu Verifikasi', Ticket::mapStatusLabel('Menunggu Verifikasi', $this->kadiv));
+        $this->assertEquals('Menunggu Disposisi', Ticket::mapStatusLabel('Menunggu Disposisi', $this->kadiv));
+        $this->assertEquals('Dipending', Ticket::mapStatusLabel('Dipending', $this->kadiv));
+        $this->assertEquals('Sedang Ditangani', Ticket::mapStatusLabel('Didistribusikan', $this->kadiv));
+        $this->assertEquals('Sedang Dikerjakan', Ticket::mapStatusLabel('Dalam Proses', $this->kadiv));
+        $this->assertEquals('Ditolak', Ticket::mapStatusLabel('Ditolak', $this->kadiv));
     }
 
     /**

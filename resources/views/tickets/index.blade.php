@@ -33,7 +33,7 @@
         </div>
         <div class="bg-blue-50/50 p-4 rounded-xl border border-blue-200 shadow-2xs">
             <p class="text-xs font-medium text-blue-700 mb-1">Dalam Proses / Disposisi</p>
-            <p class="text-2xl font-bold text-blue-800">{{ $stats['dalam_proses'] + $stats['diverifikasi'] }}</p>
+            <p class="text-2xl font-bold text-blue-800">{{ $stats['dalam_proses'] + $stats['diverifikasi'] + $stats['menunggu_disposisi'] + $stats['dipending'] }}</p>
         </div>
         <div class="bg-emerald-50/50 p-4 rounded-xl border border-emerald-200 shadow-2xs">
             <p class="text-xs font-medium text-emerald-700 mb-1">Tiket Selesai</p>
@@ -60,7 +60,7 @@
                 <label class="block text-xs font-semibold text-slate-600 mb-1">Status</label>
                 <select name="status" class="w-full py-2 px-3 text-sm border border-slate-300 rounded-lg transition">
                     <option value="">-- Semua Status --</option>
-                    @foreach (['Menunggu Verifikasi', 'Diverifikasi', 'Dalam Proses', 'Selesai', 'Ditutup Pemohon', 'Ditolak'] as $st)
+                    @foreach (['Menunggu Verifikasi', 'Menunggu Disposisi', 'Dipending', 'Diverifikasi', 'Didistribusikan', 'Dalam Proses', 'Selesai', 'Ditutup Pemohon', 'Ditolak'] as $st)
                         <option value="{{ $st }}" {{ request('status') === $st ? 'selected' : '' }}>
                             {{ \App\Models\Ticket::mapStatusLabel($st) }}
                         </option>
