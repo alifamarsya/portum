@@ -27,6 +27,12 @@ class Ticket extends Model
         'description',
         'disposition_notes',
         'disposed_at',
+        'disposition_decision',
+        'disposition_reason',
+        'disposition_file_path',
+        'disposition_file_name',
+        'disposition_by',
+        'disposition_at',
         'attachment_path',
         'sla_response_start_at',
         'sla_response_due_at',
@@ -55,6 +61,7 @@ class Ticket extends Model
     {
         return [
             'disposed_at' => 'datetime',
+            'disposition_at' => 'datetime',
             'sla_response_start_at' => 'datetime',
             'sla_response_due_at' => 'datetime',
             'verified_at' => 'datetime',
@@ -104,6 +111,14 @@ class Ticket extends Model
     public function disposedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'disposed_by');
+    }
+
+    /**
+     * Get the Kadiv user who gave the disposition on the ticket.
+     */
+    public function dispositionBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'disposition_by');
     }
 
     /**
@@ -207,6 +222,11 @@ class Ticket extends Model
         return in_array($this->status, ['Diverifikasi', 'Dialokasikan']);
     }
 
+    public function isAwaitingKadivDisposition(): bool
+    {
+        return in_array($this->status, ['Menunggu Disposisi', 'Dipending']);
+    }
+
     /**
      * Get CSS badge classes for status.
      */
@@ -214,6 +234,8 @@ class Ticket extends Model
     {
         return match ($this->status) {
             'Menunggu Verifikasi' => 'bg-amber-50 text-amber-700 border-amber-200',
+            'Menunggu Disposisi'  => 'bg-amber-50 text-amber-700 border-amber-200',
+            'Dipending'           => 'bg-orange-50 text-orange-700 border-orange-200',
             'Dialokasikan'        => 'bg-blue-50 text-blue-700 border-blue-200',
             'Diverifikasi'        => 'bg-blue-50 text-blue-700 border-blue-200',
             'Didistribusikan'     => 'bg-indigo-50 text-indigo-700 border-indigo-200',
@@ -241,6 +263,8 @@ class Ticket extends Model
         if (!$user || $user->isUser()) {
             return match ($status) {
                 'Menunggu Verifikasi'                             => 'Diajukan',
+                'Menunggu Disposisi'                              => 'Menunggu Disposisi Kadiv',
+                'Dipending'                                       => 'Ditunda (Menunggu Keputusan)',
                 'Dialokasikan', 'Diverifikasi', 'Didistribusikan' => 'Sedang Ditangani',
                 'Dalam Proses'                                    => 'Sedang Dikerjakan',
                 'Selesai'                                         => 'Selesai (Menunggu Konfirmasi)',
@@ -255,6 +279,8 @@ class Ticket extends Model
         if ($user->isOperator()) {
             return match ($status) {
                 'Menunggu Verifikasi'                             => 'Menunggu Verifikasi',
+                'Menunggu Disposisi'                              => 'Menunggu Disposisi Kadiv',
+                'Dipending'                                       => 'Dipending Kadiv',
                 'Dialokasikan', 'Diverifikasi'                    => 'Diterima Operator',
                 'Didistribusikan'                                 => 'Sedang Ditangani',
                 'Dalam Proses'                                    => 'Sedang Dikerjakan',
@@ -270,6 +296,8 @@ class Ticket extends Model
         if ($user->isBagian() || $user->isKabag() || $user->isUnitKerjaStaf() || $user->isInternalStaff()) {
             return match ($status) {
                 'Menunggu Verifikasi'                             => 'Menunggu Verifikasi',
+                'Menunggu Disposisi'                              => 'Menunggu Disposisi Kadiv',
+                'Dipending'                                       => 'Dipending Kadiv',
                 'Dialokasikan', 'Diverifikasi'                    => 'Sedang Ditindaklanjuti Kabag',
                 'Didistribusikan'                                 => 'Sedang Ditindaklanjuti',
                 'Dalam Proses'                                    => 'Sedang Dikerjakan',
@@ -284,6 +312,8 @@ class Ticket extends Model
         // 4. Default / Pimpinan / Admin
         return match ($status) {
             'Menunggu Verifikasi'                             => 'Menunggu Verifikasi',
+            'Menunggu Disposisi'                              => 'Menunggu Disposisi',
+            'Dipending'                                       => 'Dipending',
             'Dialokasikan', 'Diverifikasi'                    => 'Sedang Ditindaklanjuti Kabag',
             'Didistribusikan'                                 => 'Sedang Ditangani',
             'Dalam Proses'                                    => 'Sedang Dikerjakan',
@@ -319,6 +349,8 @@ class Ticket extends Model
     {
         return match ($this->status) {
             'Menunggu Verifikasi'                             => 'Diajukan',
+            'Menunggu Disposisi'                              => 'Menunggu Disposisi Kadiv',
+            'Dipending'                                       => 'Ditunda (Menunggu Keputusan)',
             'Dialokasikan', 'Diverifikasi', 'Didistribusikan' => 'Sedang Ditangani',
             'Dalam Proses'                                    => 'Sedang Dikerjakan',
             'Selesai'                                         => 'Selesai (Menunggu Konfirmasi)',

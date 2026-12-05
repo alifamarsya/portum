@@ -77,6 +77,9 @@ Route::middleware('auth')->group(function () {
     Route::get('/tickets/attachments/{attachment}/view', [TicketController::class, 'viewAttachmentFile'])->name('tickets.attachment.view-file');
     Route::get('/tickets/attachments/{attachment}/download', [TicketController::class, 'downloadAttachmentFile'])->name('tickets.attachment.download-file');
     Route::post('/tickets/{ticket}/accept', [TicketController::class, 'accept'])->name('tickets.accept');
+    Route::post('/tickets/{ticket}/disposition', [TicketController::class, 'disposition'])->name('tickets.disposition');
+    Route::get('/tickets/{ticket}/disposition-file', [TicketController::class, 'viewDispositionFile'])->name('tickets.disposition-file');
+    Route::get('/tickets/{ticket}/disposition-file/download', [TicketController::class, 'downloadDispositionFile'])->name('tickets.disposition-file.download');
     Route::post('/tickets/{ticket}/add-progress', [TicketController::class, 'addProgress'])->name('tickets.add-progress');
     Route::post('/tickets/{ticket}/complete', [TicketController::class, 'complete'])->name('tickets.complete');
     Route::post('/tickets/{ticket}/reject', [TicketController::class, 'reject'])->name('tickets.reject');
