@@ -673,4 +673,30 @@ class TicketRefactorWorkflowTest extends TestCase
             ->get(route('tickets.disposition-file.download', $ticket))
             ->assertStatus(200);
     }
+
+    /**
+     * 14. Tiket yang sudah didisposisi Kadiv (Didistribusikan) muncul di
+     * antrean dashboard Kabag/Bagian (Tiket Baru + Antrean Tiket Bagian).
+     */
+    public function test_dispositioned_ticket_appears_in_kabag_dashboard_queue(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $ticketService->giveDisposition($ticket, $this->kadiv, [
+            'decision' => 'Setuju',
+            'department_id' => 1,
+        ], UploadedFile::fake()->create('disposisi.pdf', 50, 'application/pdf'));
+
+        $ticket->refresh();
+        $this->assertEquals('Didistribusikan', $ticket->status);
+
+        $response = $this->actingAs($this->bagianUmum)
+            ->get(route('kabag.dashboard'));
+
+        $response->assertOk();
+        $response->assertSee($ticket->ticket_number);
+        $response->assertSee('1 Menunggu');
+    }
 }

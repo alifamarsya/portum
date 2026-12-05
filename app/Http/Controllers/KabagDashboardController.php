@@ -30,15 +30,16 @@ class KabagDashboardController extends Controller
 
         $stats = [
             'total'       => (clone $baseQuery)->count(),
-            'tiket_baru'  => (clone $baseQuery)->whereIn('status', ['Dialokasikan', 'Diverifikasi'])->count(),
+            'tiket_baru'  => (clone $baseQuery)->whereIn('status', ['Dialokasikan', 'Diverifikasi', 'Didistribusikan'])->count(),
             'selesai'     => (clone $baseQuery)->whereIn('status', ['Selesai', 'Ditutup Pemohon', 'Ditutup Otomatis (Sistem)'])->count(),
             'ditolak'     => (clone $baseQuery)->where('status', 'Ditolak')->count(),
         ];
 
         // Antrean tiket baru yang menunggu diterima & dikerjakan oleh anggota Bagian (multi-user).
         // Alur disposisi kepala bagian + penunjukan staf sudah dihapus.
+        // 'Didistribusikan' = tiket yang sudah didisposisi Kadiv (Setuju) ke bagian ini.
         $antreanTiket = (clone $baseQuery)
-            ->whereIn('status', ['Dialokasikan', 'Diverifikasi'])
+            ->whereIn('status', ['Dialokasikan', 'Diverifikasi', 'Didistribusikan'])
             ->with(['user', 'category'])
             ->latest()
             ->take(8)
