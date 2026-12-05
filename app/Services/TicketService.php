@@ -209,6 +209,18 @@ class TicketService
                 app(TicketSlaService::class)->recordVerification($ticket, $user);
             }
 
+            // Beri tahu Kadiv (pimpinan/kepala_divisi) saat tiket diteruskan untuk disposisi.
+            // Ditaruh di sini supaya notifikasi terkirim lewat jalur mana pun
+            // (form operator maupun forwardToKadiv), tepat satu kali.
+            if ($oldStatus !== 'Menunggu Disposisi' && $newStatus === 'Menunggu Disposisi') {
+                $kadivUsers = User::whereNull('department_id')
+                    ->whereHas('role', fn ($q) => $q->whereIn('nama', ['pimpinan', 'kepala_divisi']))
+                    ->get();
+                foreach ($kadivUsers as $kadiv) {
+                    $kadiv->notify(new \App\Notifications\TicketDispositionRequestedNotification($ticket));
+                }
+            }
+
             // Saat Operator memverifikasi (status → Diverifikasi atau Dialokasikan): mulai timer SLA Resolution
             if ($oldStatus === 'Menunggu Verifikasi' && in_array($newStatus, ['Diverifikasi', 'Dialokasikan']) && is_null($ticket->sla_resolution_start_at)) {
                 $ticket->refresh();
@@ -280,6 +292,8 @@ class TicketService
                     } elseif ($newStatus === 'Dalam Proses') {
                         $deptName = $ticket->fresh()->department?->name ?? 'Bagian Terkait';
                         $notes = "Sedang diproses oleh {$deptName}";
+                    } elseif ($oldStatus === 'Menunggu Verifikasi' && $newStatus === 'Menunggu Disposisi') {
+                        $notes = 'Tiket telah diverifikasi, sedang menunggu disposisi Kadiv';
                     } else {
                         $changes = [];
                         if ($isStatusChanged) {
@@ -326,6 +340,8 @@ class TicketService
      * ke Kadiv untuk disposisi. Status berubah menjadi 'Menunggu Disposisi'.
      * Timer SLA Response Time berhenti di sini (dicatat oleh updateTicket
      * lewat recordVerification saat tiket keluar dari 'Menunggu Verifikasi').
+     * (Notifikasi ke Kadiv dikirim dari updateTicket saat status berubah
+     * menjadi 'Menunggu Disposisi', supaya terkirim lewat jalur mana pun.)
      */
     public function forwardToKadiv(Ticket $ticket, User $operator, ?string $notes = null): Ticket
     {
@@ -333,21 +349,10 @@ class TicketService
             ? $notes
             : 'Tiket diverifikasi Operator: berkas dan isian sudah sesuai, diteruskan ke Kadiv untuk disposisi.';
 
-        $ticket = $this->updateTicket($ticket, [
+        return $this->updateTicket($ticket, [
             'status' => 'Menunggu Disposisi',
             'notes'  => $noteText,
         ], $operator);
-
-        // Beri tahu Kadiv (pimpinan/kepala_divisi) bahwa ada tiket menunggu disposisi
-        $kadivUsers = User::whereNull('department_id')
-            ->whereHas('role', fn ($q) => $q->whereIn('nama', ['pimpinan', 'kepala_divisi']))
-            ->get();
-
-        foreach ($kadivUsers as $kadiv) {
-            $kadiv->notify(new \App\Notifications\TicketDispositionRequestedNotification($ticket));
-        }
-
-        return $ticket;
     }
 
     /**

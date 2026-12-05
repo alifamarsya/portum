@@ -7,6 +7,7 @@ use App\Models\Role;
 use App\Models\Ticket;
 use App\Models\TicketAttachment;
 use App\Models\TicketCategory;
+use App\Models\TicketHistory;
 use App\Models\User;
 use App\Notifications\TicketAllocatedNotification;
 use App\Notifications\TicketDispositionRequestedNotification;
@@ -698,5 +699,36 @@ class TicketRefactorWorkflowTest extends TestCase
         $response->assertOk();
         $response->assertSee($ticket->ticket_number);
         $response->assertSee('1 Menunggu');
+    }
+
+    /**
+     * 15. Operator meneruskan tiket lewat form (tanpa catatan): riwayat
+     * tertulis "Tiket telah diverifikasi, sedang menunggu disposisi Kadiv",
+     * dan Kadiv menerima notifikasi minta disposisi.
+     */
+    public function test_forward_via_http_writes_friendly_history_note_and_notifies_kadiv(): void
+    {
+        Notification::fake();
+        $ticketService = app(TicketService::class);
+
+        $ticket = $ticketService->createTicket([
+            'title' => 'Permintaan Perbaikan Printer',
+            'jenis_pengajuan' => 'Permasalahan',
+            'category_id' => $this->categoryPermasalahan->id,
+            'description' => 'Printer di ruang staf tidak bisa mencetak dan lampu indikator berkedip merah sejak pagi hari ini sehingga pekerjaan tertunda.',
+        ], $this->user);
+
+        $this->actingAs($this->operator)
+            ->put(route('tickets.update', $ticket), [])
+            ->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+
+        $history = TicketHistory::where('ticket_id', $ticket->id)->latest('id')->first();
+        $this->assertNotNull($history);
+        $this->assertEquals('Tiket telah diverifikasi, sedang menunggu disposisi Kadiv', $history->notes);
+
+        Notification::assertSentTo($this->kadiv, TicketDispositionRequestedNotification::class);
     }
 }
