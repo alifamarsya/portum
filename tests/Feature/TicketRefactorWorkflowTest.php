@@ -334,6 +334,9 @@ class TicketRefactorWorkflowTest extends TestCase
 
         $this->assertEquals('Menunggu Verifikasi', $ticket->status);
         $this->assertNull($ticket->verified_at);
+        // Bagian tujuan belum ada sebelum disposisi Kadiv
+        // (kategori tidak lagi mengisi department_id otomatis).
+        $this->assertNull($ticket->department_id);
 
         $ticket = $ticketService->forwardToKadiv($ticket, $this->operator);
 
@@ -374,12 +377,13 @@ class TicketRefactorWorkflowTest extends TestCase
         $this->assertNull($ticket->department_id);
         $this->assertNotNull($ticket->verified_at);
 
-        // Kadiv Setuju dan teruskan ke Bagian Umum
+        // Kadiv Setuju dan teruskan ke Bagian Umum.
+        // Setuju TIDAK pakai alasan, tapi file disposisi wajib dilampirkan.
         $responseDisposition = $this->actingAs($this->kadiv)
             ->post(route('tickets.disposition', $ticket), [
                 'decision' => 'Setuju',
-                'disposition_reason' => 'Disetujui, segera ditindaklanjuti.',
                 'department_id' => 1,
+                'disposition_file' => UploadedFile::fake()->create('disposisi.pdf', 100, 'application/pdf'),
             ]);
         $responseDisposition->assertRedirect();
 
@@ -387,6 +391,8 @@ class TicketRefactorWorkflowTest extends TestCase
         $this->assertEquals('Didistribusikan', $ticket->status);
         $this->assertEquals(1, $ticket->department_id);
         $this->assertEquals('Setuju', $ticket->disposition_decision);
+        $this->assertNull($ticket->disposition_reason);
+        $this->assertNotNull($ticket->disposition_file_path);
         $this->assertEquals($this->kadiv->id, $ticket->disposition_by);
         $this->assertNotNull($ticket->sla_resolution_start_at);
         $this->assertNotNull($ticket->sla_resolution_due_at);
@@ -482,13 +488,14 @@ class TicketRefactorWorkflowTest extends TestCase
 
         $ticketService->giveDisposition($ticket, $this->kadiv, [
             'decision' => 'Setuju',
-            'disposition_reason' => 'Data sudah lengkap, lanjut.',
             'department_id' => 1,
         ]);
 
         $ticket->refresh();
         $this->assertEquals('Didistribusikan', $ticket->status);
         $this->assertEquals(1, $ticket->department_id);
+        // Alasan dari disposisi Pending sebelumnya ikut terhapus saat Setuju.
+        $this->assertNull($ticket->disposition_reason);
         $this->assertNotNull($ticket->sla_resolution_start_at);
     }
 
@@ -537,6 +544,7 @@ class TicketRefactorWorkflowTest extends TestCase
             ->post(route('tickets.disposition', $ticket), [
                 'decision' => 'Setuju',
                 'disposition_reason' => 'Disetujui tanpa bagian.',
+                'disposition_file' => UploadedFile::fake()->create('disposisi.pdf', 50, 'application/pdf'),
             ]);
 
         $response->assertSessionHasErrors('department_id');
@@ -544,6 +552,88 @@ class TicketRefactorWorkflowTest extends TestCase
         $ticket->refresh();
         $this->assertEquals('Menunggu Disposisi', $ticket->status);
         $this->assertNull($ticket->sla_resolution_start_at);
+    }
+
+    /**
+     * 12a. Kadiv Setuju tanpa file disposisi ditolak validasi
+     * (file wajib saat tiket belum punya file disposisi).
+     */
+    public function test_kadiv_approve_without_file_fails_validation(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $response = $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'department_id' => 1,
+            ]);
+
+        $response->assertSessionHasErrors('disposition_file');
+
+        $ticket->refresh();
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+        $this->assertNull($ticket->sla_resolution_start_at);
+    }
+
+    /**
+     * 12b. Kadiv Tolak tanpa alasan ditolak validasi
+     * (alasan wajib jika Tolak / Pending).
+     */
+    public function test_kadiv_reject_without_reason_fails_validation(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $response = $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Tolak',
+                'disposition_file' => UploadedFile::fake()->create('disposisi.pdf', 50, 'application/pdf'),
+            ]);
+
+        $response->assertSessionHasErrors('disposition_reason');
+
+        $ticket->refresh();
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+        $this->assertNull($ticket->sla_resolution_start_at);
+    }
+
+    /**
+     * 12c. Disposisi ulang tiket Dipending tanpa file baru tetap bisa:
+     * file disposisi lama tetap dipakai, alasan lama terhapus saat Setuju.
+     */
+    public function test_kadiv_re_dispose_pending_without_new_file_keeps_old_file(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Pending',
+                'disposition_reason' => 'Menunggu kelengkapan data pendukung.',
+                'disposition_file' => UploadedFile::fake()->create('disposisi-pending.pdf', 50, 'application/pdf'),
+            ])->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertEquals('Dipending', $ticket->status);
+        $oldFilePath = $ticket->disposition_file_path;
+        $this->assertNotNull($oldFilePath);
+
+        // Disposisi ulang ke Setuju tanpa upload file baru dan tanpa alasan.
+        $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'department_id' => 1,
+            ])->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertEquals('Didistribusikan', $ticket->status);
+        $this->assertEquals($oldFilePath, $ticket->disposition_file_path);
+        $this->assertNull($ticket->disposition_reason);
+        $this->assertNotNull($ticket->sla_resolution_start_at);
     }
 
     /**

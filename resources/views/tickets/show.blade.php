@@ -393,8 +393,8 @@
                     </div>
 
                     <div class="sm:col-span-2">
-                        <span class="text-xs text-slate-400 block font-medium">Bagian Penanganan / Pelaksana</span>
-                        @if ($ticket->department)
+                        @if ($ticket->department && ($ticket->disposition_decision || in_array($ticket->status, ['Didistribusikan', 'Dalam Proses', 'Selesai', 'Ditutup Pemohon', 'Ditutup Otomatis (Sistem)'])))
+                            <span class="text-xs text-slate-400 block font-medium">Bagian Penanganan / Pelaksana</span>
                             <div class="flex flex-wrap items-center gap-2 mt-1">
                                 <span class="inline-flex items-center gap-2 font-bold text-[#114E84] bg-blue-50/70 border border-blue-200/60 px-3 py-1.5 rounded-lg text-xs">
                                     <span class="w-2 h-2 rounded-full bg-[#114E84]"></span>
@@ -402,16 +402,29 @@
                                 </span>
                             </div>
                         @else
-                            <span class="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg mt-1 font-medium border border-amber-200">
-                                <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                                @if ($ticket->status === 'Menunggu Disposisi')
+                            <span class="text-xs text-slate-400 block font-medium">Kategori Tiket</span>
+                            <div class="flex flex-wrap items-center gap-2 mt-1">
+                                <span class="inline-flex items-center gap-2 font-bold text-[#114E84] bg-blue-50/70 border border-blue-200/60 px-3 py-1.5 rounded-lg text-xs">
+                                    <span class="w-2 h-2 rounded-full bg-[#114E84]"></span>
+                                    {{ $ticket->category?->name ?? '-' }}
+                                </span>
+                            </div>
+                            @if ($ticket->status === 'Menunggu Disposisi')
+                                <span class="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg mt-1 font-medium border border-amber-200">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                     Menunggu disposisi Kadiv
-                                @elseif ($ticket->status === 'Dipending')
+                                </span>
+                            @elseif ($ticket->status === 'Dipending')
+                                <span class="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg mt-1 font-medium border border-amber-200">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                     Ditunda oleh Kadiv — menunggu keputusan lanjutan
-                                @else
+                                </span>
+                            @elseif ($ticket->status === 'Menunggu Verifikasi')
+                                <span class="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg mt-1 font-medium border border-amber-200">
+                                    <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
                                     Sedang menunggu verifikasi &amp; alokasi oleh Operator Helpdesk
-                                @endif
-                            </span>
+                                </span>
+                            @endif
                         @endif
                     </div>
 
@@ -577,7 +590,7 @@
                                     Disposisi Kadiv
                                 </span>
                                 <h3 class="text-base font-bold text-ink mt-0.5">Beri Disposisi Tiket</h3>
-                                <p class="text-xs text-slate-500">Tiket sudah diverifikasi Operator. Pilih keputusan, isi alasan, dan teruskan ke bagian yang dituju. Saat Anda submit keputusan Setuju, timer SLA resolusi mulai berjalan.</p>
+                                <p class="text-xs text-slate-500">Tiket sudah diverifikasi Operator. Pilih keputusan dan teruskan ke bagian yang dituju. Alasan hanya wajib jika keputusan Tolak atau Pending. Saat Anda submit keputusan Setuju, timer SLA resolusi mulai berjalan.</p>
                             </div>
                         </div>
                     </div>
@@ -607,14 +620,14 @@
                             @enderror
                         </div>
 
-                        {{-- Alasan Disposisi --}}
-                        <div>
+                        {{-- Alasan Disposisi (hanya muncul jika Tolak / Pending) --}}
+                        <div id="disposition-reason-wrap">
                             <label for="disposition_reason" class="block text-sm font-bold text-slate-700 mb-1.5">
                                 Alasan Disposisi <span class="text-rose-500">*</span>
-                                <span class="text-xs text-slate-400 font-normal ml-1">(dikirim ke pemohon jika Ditolak / Dipending)</span>
+                                <span class="text-xs text-slate-400 font-normal ml-1">(wajib jika Tolak / Pending — dikirim ke pemohon)</span>
                             </label>
-                            <textarea name="disposition_reason" id="disposition_reason" rows="3" required
-                                      placeholder="Contoh: Disetujui, segera ditindaklanjuti Bagian Aset karena stok sudah tersedia."
+                            <textarea name="disposition_reason" id="disposition_reason" rows="3"
+                                      placeholder="Contoh: Ditolak karena di luar kewenangan operasional, atau dipending karena menunggu kelengkapan data."
                                       class="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:ring-1 focus:ring-brand focus:border-brand transition">{{ old('disposition_reason', $ticket->disposition_reason) }}</textarea>
                             @error('disposition_reason')
                                 <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
@@ -647,10 +660,15 @@
                         {{-- Lampiran File Disposisi --}}
                         <div>
                             <label for="disposition_file" class="block text-sm font-bold text-slate-700 mb-1.5">
-                                Lampiran File Disposisi (PDF)
-                                <span class="text-xs text-slate-400 font-normal ml-1">(opsional — bisa diakses semua role kecuali pemohon)</span>
+                                Lampiran File Disposisi (PDF) <span class="text-rose-500">*</span>
+                                @if ($ticket->disposition_file_path)
+                                    <span class="text-xs text-slate-400 font-normal ml-1">(wajib — PDF, maks 100 MB; file sebelumnya tetap dipakai jika tidak upload baru)</span>
+                                @else
+                                    <span class="text-xs text-slate-400 font-normal ml-1">(wajib — PDF, maks 100 MB; bisa diakses semua role kecuali pemohon)</span>
+                                @endif
                             </label>
                             <input type="file" name="disposition_file" id="disposition_file" accept="application/pdf"
+                                   @if (!$ticket->disposition_file_path) required @endif
                                    class="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm bg-white focus:ring-1 focus:ring-brand focus:border-brand transition">
                             @error('disposition_file')
                                 <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
@@ -971,3 +989,24 @@
         </div>
     </div>
 @endsection
+
+@push('scripts')
+<script>
+    // Alasan disposisi hanya muncul & wajib jika keputusan Tolak / Pending.
+    // Jika Setuju, kolom alasan disembunyikan dan isinya dikosongkan.
+    function toggleDispositionReason() {
+        var checked = document.querySelector('input[name="decision"]:checked');
+        var wrap = document.getElementById('disposition-reason-wrap');
+        var textarea = document.getElementById('disposition_reason');
+        if (!wrap || !textarea) return;
+        var needReason = checked && (checked.value === 'Tolak' || checked.value === 'Pending');
+        wrap.classList.toggle('hidden', !needReason);
+        textarea.required = !!needReason;
+        if (!needReason) textarea.value = '';
+    }
+    document.querySelectorAll('input[name="decision"]').forEach(function (radio) {
+        radio.addEventListener('change', toggleDispositionReason);
+    });
+    toggleDispositionReason();
+</script>
+@endpush

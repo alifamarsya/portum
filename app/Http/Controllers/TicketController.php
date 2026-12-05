@@ -455,17 +455,24 @@ class TicketController extends Controller
             return back()->with('error', 'Disposisi hanya bisa diberikan untuk tiket berstatus Menunggu Disposisi atau Dipending.');
         }
 
+        // File disposisi wajib diisi, kecuali tiket sudah punya file disposisi
+        // dari disposisi sebelumnya (file lama tetap dipakai jika tidak upload baru).
+        $fileRule = $ticket->disposition_file_path
+            ? 'nullable|file|mimes:pdf|max:102400'
+            : 'required|file|mimes:pdf|max:102400';
+
         $validated = $request->validate([
             'decision'           => 'required|in:Setuju,Tolak,Pending',
-            'disposition_reason' => 'required|string|min:5|max:1000',
+            'disposition_reason' => 'nullable|required_if:decision,Tolak,Pending|string|min:5|max:1000',
             'department_id'      => 'required_if:decision,Setuju|nullable|exists:internal_departments,id',
-            'disposition_file'   => 'nullable|file|mimes:pdf|max:102400',
+            'disposition_file'   => $fileRule,
         ], [
             'decision.required'           => 'Pilih keputusan disposisi: Setuju, Tolak, atau Pending.',
             'decision.in'                 => 'Keputusan disposisi hanya boleh Setuju, Tolak, atau Pending.',
-            'disposition_reason.required' => 'Alasan disposisi wajib diisi.',
+            'disposition_reason.required_if' => 'Alasan disposisi wajib diisi jika keputusan Tolak atau Pending.',
             'disposition_reason.min'      => 'Alasan disposisi minimal 5 karakter.',
             'department_id.required_if'   => 'Pilih bagian yang dituju jika keputusan Setuju.',
+            'disposition_file.required'   => 'File disposisi wajib diunggah (PDF, maks 100 MB).',
             'disposition_file.mimes'      => 'File disposisi wajib berupa dokumen PDF (.pdf).',
             'disposition_file.max'        => 'Ukuran file disposisi tidak boleh melebihi 100 MB.',
         ]);
@@ -483,12 +490,17 @@ class TicketController extends Controller
             default  => 'dipending',
         };
 
+        $auditNote = "Disposisi Kadiv pada tiket {$ticket->ticket_number}: {$decisionLabel}";
+        if (!empty($validated['disposition_reason'])) {
+            $auditNote .= ". Alasan: {$validated['disposition_reason']}";
+        }
+
         $this->audit(
             'DISPOSITION',
             'Ticketing',
             'Ticket',
             $ticket->id,
-            "Disposisi Kadiv pada tiket {$ticket->ticket_number}: {$decisionLabel}. Alasan: {$validated['disposition_reason']}"
+            $auditNote
         );
 
         return redirect()->route('tickets.show', $ticket)

@@ -49,7 +49,9 @@ class TicketService
             $dueAt = $slaService->calculateResponseDueAt($now);
             $ticketNumber = $this->generateTicketNumber();
 
-            // Ambil Kategori & SLA jika dipilih
+            // Ambil Kategori & SLA jika dipilih.
+            // Bagian tujuan TIDAK diisi dari kategori: baru ditentukan Kadiv
+            // saat disposisi, supaya sebelum disposisi tidak muncul tujuan bagian.
             $category = null;
             $slaResolutionHours = null;
             $departmentId = $data['department_id'] ?? null;
@@ -58,7 +60,6 @@ class TicketService
                 $category = TicketCategory::find($data['category_id']);
                 if ($category) {
                     $slaResolutionHours = $category->sla_resolution_hours;
-                    $departmentId = $departmentId ?? $category->department_id;
                 }
             }
 
@@ -183,7 +184,7 @@ class TicketService
             if (isset($data['disposition_decision'])) {
                 $updateData['disposition_decision'] = $data['disposition_decision'];
             }
-            if (isset($data['disposition_reason'])) {
+            if (array_key_exists('disposition_reason', $data)) {
                 $updateData['disposition_reason'] = $data['disposition_reason'];
             }
             if (isset($data['disposition_file_path'])) {
@@ -368,7 +369,8 @@ class TicketService
 
         return DB::transaction(function () use ($ticket, $kadiv, $data, $file) {
             $decision = $data['decision'];
-            $reason = $data['disposition_reason'];
+            // Alasan hanya wajib untuk Tolak / Pending; Setuju tidak pakai alasan.
+            $reason = $data['disposition_reason'] ?? null;
 
             $dispositionData = [
                 'disposition_decision' => $decision,
@@ -391,7 +393,7 @@ class TicketService
                 $this->updateTicket($ticket, array_merge($dispositionData, [
                     'status'        => 'Didistribusikan',
                     'department_id' => $departmentId,
-                    'notes'         => "Disposisi Kadiv: Disetujui, diteruskan ke {$deptName}. Alasan: {$reason}",
+                    'notes'         => "Disposisi Kadiv: Disetujui, diteruskan ke {$deptName}.",
                 ]), $kadiv);
 
                 // Timer SLA Resolution mulai berjalan saat Kadiv submit disposisi
