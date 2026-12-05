@@ -35,6 +35,8 @@ class TicketController extends Controller
         $stats = [
             'total' => (clone $baseQuery)->count(),
             'menunggu' => (clone $baseQuery)->where('status', 'Menunggu Verifikasi')->count(),
+            'menunggu_disposisi' => (clone $baseQuery)->where('status', 'Menunggu Disposisi')->count(),
+            'dipending' => (clone $baseQuery)->where('status', 'Dipending')->count(),
             'diverifikasi' => (clone $baseQuery)->whereIn('status', ['Diverifikasi', 'Dialokasikan'])->count(),
             'dalam_proses' => (clone $baseQuery)->whereIn('status', ['Didistribusikan', 'Dalam Proses'])->count(),
             'selesai' => (clone $baseQuery)->whereIn('status', ['Selesai', 'Ditutup Pemohon', 'Ditutup Otomatis (Sistem)'])->count(),
@@ -182,6 +184,7 @@ class TicketController extends Controller
             'department',
             'assignedStaff',
             'disposedBy',
+            'dispositionBy',
             'attachments',
             'histories' => function ($q) {
                 $q->with('user')->latest();
@@ -385,14 +388,14 @@ class TicketController extends Controller
         }
 
         $rules = [
-            'status' => 'required|string|in:Menunggu Verifikasi,Diverifikasi,Didistribusikan,Dialokasikan,Dalam Proses,Selesai,Ditolak,Ditutup Pemohon',
+            'status' => 'required|string|in:Menunggu Verifikasi,Menunggu Disposisi,Dipending,Diverifikasi,Didistribusikan,Dialokasikan,Dalam Proses,Selesai,Ditolak,Ditutup Pemohon',
             'notes'  => 'nullable|string|max:1000',
         ];
 
-        // Operator verifikasi dan langsung alokasikan ke Bagian: status menjadi 'Diverifikasi'
+        // Operator verifikasi berkas + isian, lalu teruskan ke Kadiv untuk disposisi:
+        // status menjadi 'Menunggu Disposisi' (bagian dituju dipilih Kadiv, bukan operator).
         if ($isOperator) {
-            $request->merge(['status' => 'Diverifikasi']);
-            $rules['department_id']    = 'required|exists:internal_departments,id';
+            $request->merge(['status' => 'Menunggu Disposisi']);
             $rules['category_id']      = 'nullable|exists:ticket_categories,id';
             $rules['jenis_pengajuan']  = 'nullable|in:Permintaan,Permasalahan';
             $rules['priority']         = 'nullable|in:Rendah,Sedang,Tinggi,Kritis';
@@ -432,6 +435,76 @@ class TicketController extends Controller
 
         return redirect()->route('tickets.show', $ticket)
             ->with('status', "Tiket {$ticket->ticket_number} berhasil diperbarui.");
+    }
+
+    /**
+     * Disposisi tiket oleh Kadiv (Setuju / Tolak / Pending).
+     * Setuju: tiket langsung ke bagian yang dituju dan timer SLA Resolution
+     * mulai berjalan. Tolak / Pending: pemohon diberi notifikasi beserta
+     * alasannya, timer SLA Resolution tidak berjalan.
+     */
+    public function disposition(Request $request, Ticket $ticket)
+    {
+        $user = auth()->user();
+
+        if (!$user->isKepalaDivisi() && !$user->isSuperAdmin()) {
+            abort(403, 'Hanya Kadiv yang berwenang memberi disposisi pada tiket ini.');
+        }
+
+        if (!in_array($ticket->status, ['Menunggu Disposisi', 'Dipending'])) {
+            return back()->with('error', 'Disposisi hanya bisa diberikan untuk tiket berstatus Menunggu Disposisi atau Dipending.');
+        }
+
+        // File disposisi wajib diisi, kecuali tiket sudah punya file disposisi
+        // dari disposisi sebelumnya (file lama tetap dipakai jika tidak upload baru).
+        $fileRule = $ticket->disposition_file_path
+            ? 'nullable|file|mimes:pdf|max:102400'
+            : 'required|file|mimes:pdf|max:102400';
+
+        $validated = $request->validate([
+            'decision'           => 'required|in:Setuju,Tolak,Pending',
+            'disposition_reason' => 'nullable|required_if:decision,Tolak,Pending|string|min:5|max:1000',
+            'department_id'      => 'required_if:decision,Setuju|nullable|exists:internal_departments,id',
+            'disposition_file'   => $fileRule,
+        ], [
+            'decision.required'           => 'Pilih keputusan disposisi: Setuju, Tolak, atau Pending.',
+            'decision.in'                 => 'Keputusan disposisi hanya boleh Setuju, Tolak, atau Pending.',
+            'disposition_reason.required_if' => 'Alasan disposisi wajib diisi jika keputusan Tolak atau Pending.',
+            'disposition_reason.min'      => 'Alasan disposisi minimal 5 karakter.',
+            'department_id.required_if'   => 'Pilih bagian yang dituju jika keputusan Setuju.',
+            'disposition_file.required'   => 'File disposisi wajib diunggah (PDF, maks 100 MB).',
+            'disposition_file.mimes'      => 'File disposisi wajib berupa dokumen PDF (.pdf).',
+            'disposition_file.max'        => 'Ukuran file disposisi tidak boleh melebihi 100 MB.',
+        ]);
+
+        $this->ticketService->giveDisposition(
+            $ticket,
+            $user,
+            $validated,
+            $request->file('disposition_file')
+        );
+
+        $decisionLabel = match ($validated['decision']) {
+            'Setuju' => 'disetujui dan diteruskan ke ' . ($ticket->fresh()->department?->name ?? 'bagian terkait'),
+            'Tolak'  => 'ditolak',
+            default  => 'dipending',
+        };
+
+        $auditNote = "Disposisi Kadiv pada tiket {$ticket->ticket_number}: {$decisionLabel}";
+        if (!empty($validated['disposition_reason'])) {
+            $auditNote .= ". Alasan: {$validated['disposition_reason']}";
+        }
+
+        $this->audit(
+            'DISPOSITION',
+            'Ticketing',
+            'Ticket',
+            $ticket->id,
+            $auditNote
+        );
+
+        return redirect()->route('tickets.show', $ticket)
+            ->with('status', "Disposisi Kadiv berhasil disimpan: tiket {$ticket->ticket_number} {$decisionLabel}.");
     }
 
     /**
@@ -625,5 +698,42 @@ class TicketController extends Controller
         $cleanFileName = 'Lampiran-' . $ticket->ticket_number . ($extension ? '.' . $extension : '');
 
         return Storage::disk('public')->download($ticket->attachment_path, $cleanFileName);
+    }
+
+    /**
+     * Lihat file disposisi Kadiv di browser.
+     * Bisa diakses semua role KECUALI role User (pemohon).
+     */
+    public function viewDispositionFile(Ticket $ticket)
+    {
+        if (auth()->user()->isUser()) {
+            abort(403, 'File disposisi hanya bisa diakses oleh petugas internal.');
+        }
+
+        if (!$ticket->disposition_file_path || !Storage::disk('public')->exists($ticket->disposition_file_path)) {
+            abort(404, 'Berkas disposisi tidak ditemukan pada server.');
+        }
+
+        return response()->file(Storage::disk('public')->path($ticket->disposition_file_path));
+    }
+
+    /**
+     * Unduh file disposisi Kadiv.
+     * Bisa diakses semua role KECUALI role User (pemohon).
+     */
+    public function downloadDispositionFile(Ticket $ticket)
+    {
+        if (auth()->user()->isUser()) {
+            abort(403, 'File disposisi hanya bisa diakses oleh petugas internal.');
+        }
+
+        if (!$ticket->disposition_file_path || !Storage::disk('public')->exists($ticket->disposition_file_path)) {
+            abort(404, 'Berkas disposisi tidak ditemukan pada server.');
+        }
+
+        $cleanFileName = $ticket->disposition_file_name
+            ?: 'Disposisi-' . $ticket->ticket_number . '.pdf';
+
+        return Storage::disk('public')->download($ticket->disposition_file_path, $cleanFileName);
     }
 }

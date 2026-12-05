@@ -49,7 +49,9 @@ class TicketService
             $dueAt = $slaService->calculateResponseDueAt($now);
             $ticketNumber = $this->generateTicketNumber();
 
-            // Ambil Kategori & SLA jika dipilih
+            // Ambil Kategori & SLA jika dipilih.
+            // Bagian tujuan TIDAK diisi dari kategori: baru ditentukan Kadiv
+            // saat disposisi, supaya sebelum disposisi tidak muncul tujuan bagian.
             $category = null;
             $slaResolutionHours = null;
             $departmentId = $data['department_id'] ?? null;
@@ -58,7 +60,6 @@ class TicketService
                 $category = TicketCategory::find($data['category_id']);
                 if ($category) {
                     $slaResolutionHours = $category->sla_resolution_hours;
-                    $departmentId = $departmentId ?? $category->department_id;
                 }
             }
 
@@ -180,6 +181,24 @@ class TicketService
             if (isset($data['disposed_at'])) {
                 $updateData['disposed_at'] = $data['disposed_at'];
             }
+            if (isset($data['disposition_decision'])) {
+                $updateData['disposition_decision'] = $data['disposition_decision'];
+            }
+            if (array_key_exists('disposition_reason', $data)) {
+                $updateData['disposition_reason'] = $data['disposition_reason'];
+            }
+            if (isset($data['disposition_file_path'])) {
+                $updateData['disposition_file_path'] = $data['disposition_file_path'];
+            }
+            if (isset($data['disposition_file_name'])) {
+                $updateData['disposition_file_name'] = $data['disposition_file_name'];
+            }
+            if (isset($data['disposition_by'])) {
+                $updateData['disposition_by'] = $data['disposition_by'];
+            }
+            if (isset($data['disposition_at'])) {
+                $updateData['disposition_at'] = $data['disposition_at'];
+            }
 
             if (!empty($updateData)) {
                 $ticket->update($updateData);
@@ -188,6 +207,18 @@ class TicketService
             // Jika tiket diverifikasi (berpindah dari Menunggu Verifikasi), catat verifikasi SLA
             if ($oldStatus === 'Menunggu Verifikasi' && $newStatus !== 'Menunggu Verifikasi' && is_null($ticket->verified_at)) {
                 app(TicketSlaService::class)->recordVerification($ticket, $user);
+            }
+
+            // Beri tahu Kadiv (pimpinan/kepala_divisi) saat tiket diteruskan untuk disposisi.
+            // Ditaruh di sini supaya notifikasi terkirim lewat jalur mana pun
+            // (form operator maupun forwardToKadiv), tepat satu kali.
+            if ($oldStatus !== 'Menunggu Disposisi' && $newStatus === 'Menunggu Disposisi') {
+                $kadivUsers = User::whereNull('department_id')
+                    ->whereHas('role', fn ($q) => $q->whereIn('nama', ['pimpinan', 'kepala_divisi']))
+                    ->get();
+                foreach ($kadivUsers as $kadiv) {
+                    $kadiv->notify(new \App\Notifications\TicketDispositionRequestedNotification($ticket));
+                }
             }
 
             // Saat Operator memverifikasi (status → Diverifikasi atau Dialokasikan): mulai timer SLA Resolution
@@ -261,6 +292,8 @@ class TicketService
                     } elseif ($newStatus === 'Dalam Proses') {
                         $deptName = $ticket->fresh()->department?->name ?? 'Bagian Terkait';
                         $notes = "Sedang diproses oleh {$deptName}";
+                    } elseif ($oldStatus === 'Menunggu Verifikasi' && $newStatus === 'Menunggu Disposisi') {
+                        $notes = 'Tiket telah diverifikasi, sedang menunggu disposisi Kadiv';
                     } else {
                         $changes = [];
                         if ($isStatusChanged) {
@@ -300,6 +333,114 @@ class TicketService
             'department_id' => $departmentId,
             'notes'         => !empty($notes) ? $notes : $defaultNote,
         ], $operator);
+    }
+
+    /**
+     * Operator meneruskan tiket yang sudah diperiksa (berkas + isian sesuai)
+     * ke Kadiv untuk disposisi. Status berubah menjadi 'Menunggu Disposisi'.
+     * Timer SLA Response Time berhenti di sini (dicatat oleh updateTicket
+     * lewat recordVerification saat tiket keluar dari 'Menunggu Verifikasi').
+     * (Notifikasi ke Kadiv dikirim dari updateTicket saat status berubah
+     * menjadi 'Menunggu Disposisi', supaya terkirim lewat jalur mana pun.)
+     */
+    public function forwardToKadiv(Ticket $ticket, User $operator, ?string $notes = null): Ticket
+    {
+        $noteText = !empty($notes)
+            ? $notes
+            : 'Tiket diverifikasi Operator: berkas dan isian sudah sesuai, diteruskan ke Kadiv untuk disposisi.';
+
+        return $this->updateTicket($ticket, [
+            'status' => 'Menunggu Disposisi',
+            'notes'  => $noteText,
+        ], $operator);
+    }
+
+    /**
+     * Disposisi tiket oleh Kadiv.
+     *
+     * - Setuju: tiket langsung ke bagian yang dituju (status 'Didistribusikan',
+     *   tanpa kembali ke operator) dan timer SLA Resolution mulai berjalan.
+     * - Tolak / Pending: pemohon diberi notifikasi beserta alasannya,
+     *   timer SLA Resolution TIDAK berjalan.
+     *
+     * Hanya bisa dipanggil saat status 'Menunggu Disposisi' atau 'Dipending'
+     * (Dipending boleh didisposisi ulang oleh Kadiv).
+     */
+    public function giveDisposition(Ticket $ticket, User $kadiv, array $data, ?UploadedFile $file = null): Ticket
+    {
+        if (!in_array($ticket->status, ['Menunggu Disposisi', 'Dipending'])) {
+            throw new \InvalidArgumentException('Disposisi Kadiv hanya bisa diberikan untuk tiket berstatus Menunggu Disposisi atau Dipending.');
+        }
+
+        return DB::transaction(function () use ($ticket, $kadiv, $data, $file) {
+            $decision = $data['decision'];
+            // Alasan hanya wajib untuk Tolak / Pending; Setuju tidak pakai alasan.
+            $reason = $data['disposition_reason'] ?? null;
+
+            $dispositionData = [
+                'disposition_decision' => $decision,
+                'disposition_reason'   => $reason,
+                'disposition_by'       => $kadiv->id,
+                'disposition_at'       => now(),
+            ];
+
+            // Simpan lampiran file disposisi (PDF) jika diunggah Kadiv
+            if ($file instanceof UploadedFile) {
+                $storedPath = $file->store('attachments/dispositions', 'public');
+                $dispositionData['disposition_file_path'] = $storedPath;
+                $dispositionData['disposition_file_name'] = $file->getClientOriginalName();
+            }
+
+            if ($decision === 'Setuju') {
+                $departmentId = (int) $data['department_id'];
+                $deptName = InternalDepartment::find($departmentId)?->name ?? 'Bagian Terkait';
+
+                $this->updateTicket($ticket, array_merge($dispositionData, [
+                    'status'        => 'Didistribusikan',
+                    'department_id' => $departmentId,
+                    'notes'         => "Disposisi Kadiv: Disetujui, diteruskan ke {$deptName}.",
+                ]), $kadiv);
+
+                // Timer SLA Resolution mulai berjalan saat Kadiv submit disposisi
+                $ticket->refresh();
+                if (is_null($ticket->sla_resolution_start_at)) {
+                    app(TicketSlaService::class)->startResolutionSla(
+                        $ticket,
+                        ['sla_resolution_hours' => $ticket->sla_resolution_hours],
+                        $kadiv
+                    );
+                }
+
+                // Beri tahu pemohon bahwa tiketnya diteruskan ke bagian
+                if ($ticket->user) {
+                    $ticket->user->notify(new \App\Notifications\TicketAllocatedNotification($ticket, $deptName));
+                }
+
+                return $ticket;
+            }
+
+            if ($decision === 'Tolak') {
+                $this->updateTicket($ticket, array_merge($dispositionData, [
+                    'status'        => 'Ditolak',
+                    'reject_reason' => $reason,
+                    'notes'         => "Disposisi Kadiv: Ditolak. Alasan: {$reason}",
+                ]), $kadiv);
+
+                return $ticket;
+            }
+
+            // Pending: tiket menunggu keputusan lanjutan Kadiv, SLA resolusi tidak jalan
+            $this->updateTicket($ticket, array_merge($dispositionData, [
+                'status' => 'Dipending',
+                'notes'  => "Disposisi Kadiv: Dipending. Alasan: {$reason}",
+            ]), $kadiv);
+
+            if ($ticket->user) {
+                $ticket->user->notify(new \App\Notifications\TicketPendingNotification($ticket, $reason));
+            }
+
+            return $ticket;
+        });
     }
 
     /**

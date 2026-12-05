@@ -1,5 +1,5 @@
 @extends('layouts.app')
-@section('title', 'Verifikasi & Teruskan Tiket ' . $ticket->ticket_number)
+@section('title', 'Verifikasi & Teruskan ke Kadiv ' . $ticket->ticket_number)
 
 @section('content')
     <div class="mb-6">
@@ -10,7 +10,7 @@
             <div>
                 <p class="text-[12px] font-semibold uppercase tracking-wider text-gold mb-0.5">
                     @if (auth()->user()->isOperator())
-                        Verifikasi &amp; Teruskan Tiket
+                        Verifikasi &amp; Teruskan ke Kadiv
                     @else
                         Update Status Tiket
                     @endif
@@ -136,14 +136,14 @@
             <div class="bg-white rounded-2xl border border-slate-200 shadow-card p-6">
                 <h2 class="text-sm font-bold text-slate-500 uppercase tracking-wider mb-1 pb-2 border-b border-slate-100">
                     @if (auth()->user()->isOperator())
-                        Form Verifikasi &amp; Teruskan Tiket
+                        Form Verifikasi &amp; Teruskan ke Kadiv
                     @else
                         Perbarui Status Tiket
                     @endif
                 </h2>
                 <p class="text-xs text-slate-400 mb-5">
                     @if (auth()->user()->isOperator())
-                        Tetapkan kategori yang tepat, tingkat prioritas, dan teruskan ke departemen yang bertanggung jawab.
+                        Periksa berkas lampiran dan isian, lalu teruskan ke Kadiv untuk disposisi.
                     @else
                         Perbarui status pengerjaan tiket ini untuk pemohon.
                     @endif
@@ -225,28 +225,6 @@
                             @enderror
                         </div>
 
-                        {{-- Teruskan ke Departemen --}}
-                        <div>
-                            <label for="department_id" class="block text-sm font-bold text-slate-700 mb-1.5">
-                                Teruskan Ke (Bagian Pelaksana) <span class="text-rose-500">*</span>
-                            </label>
-                            <div class="space-y-2">
-                                @foreach ($departments as $dept)
-                                    <label class="flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition
-                                        {{ old('department_id', $ticket->department_id) == $dept->id ? 'border-[#114E84] bg-blue-50' : 'border-slate-200 hover:border-slate-300 bg-slate-50' }}">
-                                        <input type="radio" name="department_id" value="{{ $dept->id }}" class="mt-0.5 accent-[#114E84]"
-                                               {{ old('department_id', $ticket->department_id) == $dept->id ? 'checked' : '' }} required>
-                                        <div>
-                                            <p class="text-sm font-semibold text-slate-800">{{ $dept->name }}</p>
-                                        </div>
-                                    </label>
-                                @endforeach
-                            </div>
-                            @error('department_id')
-                                <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
-                            @enderror
-                        </div>
-
                     @endif
 
                     {{-- Catatan Operator --}}
@@ -268,7 +246,7 @@
                         <button type="submit" id="btnDistribute"
                                 class="w-full sm:w-auto bg-gradient-to-r from-[#114E84] to-[#0E4272] hover:from-[#0E4272] hover:to-[#0A335A] text-white text-sm font-bold px-8 py-3 rounded-xl shadow-md transition duration-200 flex items-center justify-center gap-2">
                             @include('partials.icon', ['name' => 'check-circle', 'class' => 'w-4 h-4'])
-                            Verifikasi &amp; Teruskan ke Bagian
+                            Verifikasi &amp; Teruskan ke Kadiv
                         </button>
                         <a href="{{ route('tickets.show', $ticket) }}"
                            class="text-sm text-slate-500 hover:text-slate-800 font-medium transition">
