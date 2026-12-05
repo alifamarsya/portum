@@ -404,7 +404,13 @@
                         @else
                             <span class="inline-flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg mt-1 font-medium border border-amber-200">
                                 <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                                Sedang menunggu verifikasi &amp; alokasi oleh Operator Helpdesk
+                                @if ($ticket->status === 'Menunggu Disposisi')
+                                    Menunggu disposisi Kadiv
+                                @elseif ($ticket->status === 'Dipending')
+                                    Ditunda oleh Kadiv — menunggu keputusan lanjutan
+                                @else
+                                    Sedang menunggu verifikasi &amp; alokasi oleh Operator Helpdesk
+                                @endif
                             </span>
                         @endif
                     </div>
@@ -519,7 +525,152 @@
                         </div>
                     </div>
                 @endif
+
+                {{-- File Disposisi Kadiv (semua role kecuali pemohon) --}}
+                @if ($ticket->disposition_file_path && !auth()->user()->isUser())
+                    <div>
+                        <span class="text-xs text-slate-400 block font-medium mb-2">File Disposisi Kadiv (PDF):</span>
+                        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div class="flex items-center gap-3 min-w-0">
+                                <div class="w-9 h-9 rounded-lg bg-red-50 border border-red-200 flex items-center justify-center text-red-600 flex-shrink-0 font-bold text-xs">
+                                    PDF
+                                </div>
+                                <div class="min-w-0 flex-1">
+                                    <p class="text-xs font-bold text-slate-800 truncate" title="{{ $ticket->disposition_file_name ?? basename($ticket->disposition_file_path) }}">
+                                        {{ $ticket->disposition_file_name ?? basename($ticket->disposition_file_path) }}
+                                    </p>
+                                    <p class="text-[11px] text-slate-400 uppercase font-mono">
+                                        Disposisi oleh {{ $ticket->dispositionBy?->nama_lengkap ?? 'Kadiv' }}
+                                        @if ($ticket->disposition_at)
+                                            &bull; {{ $ticket->disposition_at->format('d M Y, H:i') }} WITA
+                                        @endif
+                                    </p>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2 flex-shrink-0">
+                                <a href="{{ route('tickets.disposition-file', $ticket) }}" target="_blank"
+                                   class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-white hover:bg-blue-50 text-[#114E84] text-xs font-semibold transition border border-blue-200 shadow-2xs">
+                                    @include('partials.icon', ['name' => 'eye', 'class' => 'w-3.5 h-3.5'])
+                                    Buka Dokumen
+                                </a>
+                                <a href="{{ route('tickets.disposition-file.download', $ticket) }}"
+                                   class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#114E84] hover:bg-[#0E4272] text-white text-xs font-semibold transition shadow-2xs">
+                                    @include('partials.icon', ['name' => 'download', 'class' => 'w-3.5 h-3.5 text-white'])
+                                    Unduh
+                                </a>
+                            </div>
+                        </div>
+                    </div>
+                @endif
             </div>
+
+            {{-- PANEL DISPOSISI KADIV (Setuju / Tolak / Pending) --}}
+            @if ((auth()->user()->isKepalaDivisi() || auth()->user()->isSuperAdmin()) && in_array($ticket->status, ['Menunggu Disposisi', 'Dipending']))
+                <div class="bg-gradient-to-br from-amber-50/90 via-white to-yellow-50/60 rounded-2xl border-2 border-amber-300/80 shadow-lg p-6 relative overflow-hidden">
+                    <div class="flex items-start justify-between gap-4 pb-4 mb-5 border-b border-amber-200/80">
+                        <div class="flex items-center gap-3">
+                            <div class="w-10 h-10 rounded-xl bg-amber-500 text-white flex items-center justify-center font-bold flex-shrink-0 shadow-xs">
+                                @include('partials.icon', ['name' => 'check-circle', 'class' => 'w-5 h-5 text-white'])
+                            </div>
+                            <div>
+                                <span class="px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200 uppercase tracking-wider">
+                                    Disposisi Kadiv
+                                </span>
+                                <h3 class="text-base font-bold text-ink mt-0.5">Beri Disposisi Tiket</h3>
+                                <p class="text-xs text-slate-500">Tiket sudah diverifikasi Operator. Pilih keputusan, isi alasan, dan teruskan ke bagian yang dituju. Saat Anda submit keputusan Setuju, timer SLA resolusi mulai berjalan.</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <form method="POST" action="{{ route('tickets.disposition', $ticket) }}" enctype="multipart/form-data" class="space-y-5">
+                        @csrf
+
+                        {{-- Keputusan Disposisi --}}
+                        <div>
+                            <label class="block text-sm font-bold text-slate-700 mb-1.5">
+                                Keputusan Disposisi <span class="text-rose-500">*</span>
+                            </label>
+                            <div class="flex gap-3">
+                                @foreach (['Setuju' => 'emerald', 'Tolak' => 'rose', 'Pending' => 'amber'] as $keputusan => $color)
+                                    <label class="flex-1 relative cursor-pointer">
+                                        <input type="radio" name="decision" value="{{ $keputusan }}" class="sr-only peer"
+                                               {{ old('decision', $ticket->disposition_decision) === $keputusan ? 'checked' : '' }} required>
+                                        <div class="border-2 rounded-xl p-3 text-center transition
+                                            border-slate-200 bg-slate-50 peer-checked:border-{{ $color }}-500 peer-checked:bg-{{ $color }}-50">
+                                            <p class="text-xs font-bold text-slate-700">{{ $keputusan }}</p>
+                                        </div>
+                                    </label>
+                                @endforeach
+                            </div>
+                            @error('decision')
+                                <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        {{-- Alasan Disposisi --}}
+                        <div>
+                            <label for="disposition_reason" class="block text-sm font-bold text-slate-700 mb-1.5">
+                                Alasan Disposisi <span class="text-rose-500">*</span>
+                                <span class="text-xs text-slate-400 font-normal ml-1">(dikirim ke pemohon jika Ditolak / Dipending)</span>
+                            </label>
+                            <textarea name="disposition_reason" id="disposition_reason" rows="3" required
+                                      placeholder="Contoh: Disetujui, segera ditindaklanjuti Bagian Aset karena stok sudah tersedia."
+                                      class="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:ring-1 focus:ring-brand focus:border-brand transition">{{ old('disposition_reason', $ticket->disposition_reason) }}</textarea>
+                            @error('disposition_reason')
+                                <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        {{-- Teruskan ke Bagian (wajib jika Setuju) --}}
+                        <div>
+                            <label class="block text-sm font-bold text-slate-700 mb-1.5">
+                                Teruskan Ke (Bagian Pelaksana)
+                                <span class="text-xs text-slate-400 font-normal ml-1">(wajib jika keputusan Setuju)</span>
+                            </label>
+                            <div class="space-y-2">
+                                @foreach ($departments as $dept)
+                                    <label class="flex items-start gap-3 p-3.5 rounded-xl border-2 cursor-pointer transition
+                                        {{ old('department_id', $ticket->department_id) == $dept->id ? 'border-[#114E84] bg-blue-50' : 'border-slate-200 hover:border-slate-300 bg-slate-50' }}">
+                                        <input type="radio" name="department_id" value="{{ $dept->id }}" class="mt-0.5 accent-[#114E84]"
+                                               {{ old('department_id', $ticket->department_id) == $dept->id ? 'checked' : '' }}>
+                                        <div>
+                                            <p class="text-sm font-semibold text-slate-800">{{ $dept->name }}</p>
+                                        </div>
+                                    </label>
+                                @endforeach
+                            </div>
+                            @error('department_id')
+                                <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        {{-- Lampiran File Disposisi --}}
+                        <div>
+                            <label for="disposition_file" class="block text-sm font-bold text-slate-700 mb-1.5">
+                                Lampiran File Disposisi (PDF)
+                                <span class="text-xs text-slate-400 font-normal ml-1">(opsional — bisa diakses semua role kecuali pemohon)</span>
+                            </label>
+                            <input type="file" name="disposition_file" id="disposition_file" accept="application/pdf"
+                                   class="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm bg-white focus:ring-1 focus:ring-brand focus:border-brand transition">
+                            @error('disposition_file')
+                                <p class="text-rose-500 text-xs mt-1">{{ $message }}</p>
+                            @enderror
+                        </div>
+
+                        <div class="pt-4 border-t border-amber-200/80 flex flex-col sm:flex-row items-center gap-3">
+                            <button type="submit" onclick="return confirm('Yakin ingin menyimpan disposisi ini?')"
+                                    class="w-full sm:w-auto bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white text-sm font-bold px-8 py-3 rounded-xl shadow-md transition duration-200 flex items-center justify-center gap-2">
+                                @include('partials.icon', ['name' => 'check-circle', 'class' => 'w-4 h-4'])
+                                Simpan Disposisi
+                            </button>
+                            <a href="{{ route('tickets.index') }}"
+                               class="text-sm text-slate-500 hover:text-slate-800 font-medium transition">
+                                Batal
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            @endif
 
             {{-- PANEL TINDAK LANJUT ROLE BAGIAN (Terima, Tolak, Update Progres, Konfirmasi Selesai) --}}
             @php

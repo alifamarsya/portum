@@ -8,9 +8,14 @@ use App\Models\Ticket;
 use App\Models\TicketAttachment;
 use App\Models\TicketCategory;
 use App\Models\User;
+use App\Notifications\TicketAllocatedNotification;
+use App\Notifications\TicketDispositionRequestedNotification;
+use App\Notifications\TicketPendingNotification;
+use App\Notifications\TicketRejectedNotification;
 use App\Services\TicketService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -20,6 +25,7 @@ class TicketRefactorWorkflowTest extends TestCase
 
     protected User $user;
     protected User $operator;
+    protected User $kadiv;
     protected User $bagianUmum;
     protected TicketCategory $categoryPermintaan;
     protected TicketCategory $categoryPermasalahan;
@@ -38,6 +44,7 @@ class TicketRefactorWorkflowTest extends TestCase
         // Setup Roles
         $roleUser = Role::firstOrCreate(['nama' => 'user'], ['label' => 'User']);
         $roleOperator = Role::firstOrCreate(['nama' => 'operator'], ['label' => 'Operator']);
+        $roleKadiv = Role::firstOrCreate(['nama' => 'kepala_divisi'], ['label' => 'Kepala Divisi']);
         $roleBagianUmum = Role::firstOrCreate(['nama' => 'bagian_umum'], ['label' => 'Bagian Umum & Rumah Tangga']);
 
         // Setup Users
@@ -51,6 +58,13 @@ class TicketRefactorWorkflowTest extends TestCase
             'username' => 'operator_test',
             'nama_lengkap' => 'Operator Test',
             'role_id' => $roleOperator->id,
+        ]);
+
+        $this->kadiv = User::factory()->create([
+            'username' => 'kadiv_test',
+            'nama_lengkap' => 'Kadiv Test',
+            'role_id' => $roleKadiv->id,
+            'department_id' => null,
         ]);
 
         $this->bagianUmum = User::factory()->create([
@@ -285,5 +299,288 @@ class TicketRefactorWorkflowTest extends TestCase
         $ticket->refresh();
         $this->assertEquals('Ditutup Otomatis (Sistem)', $ticket->status);
         $this->assertNotNull($ticket->closed_at);
+    }
+
+    /**
+     * Helper: buat tiket lalu teruskan operator ke Kadiv.
+     */
+    protected function makeTicketAwaitingDisposition(TicketService $ticketService): Ticket
+    {
+        $ticket = $ticketService->createTicket([
+            'title' => 'Permintaan Perbaikan Printer',
+            'jenis_pengajuan' => 'Permasalahan',
+            'category_id' => $this->categoryPermasalahan->id,
+            'description' => 'Printer di ruang staf tidak bisa mencetak dan lampu indikator berkedip merah sejak pagi hari ini sehingga pekerjaan tertunda.',
+        ], $this->user);
+
+        return $ticketService->forwardToKadiv($ticket, $this->operator);
+    }
+
+    /**
+     * 6. Operator meneruskan tiket ke Kadiv: timer SLA respons berhenti,
+     * status menjadi 'Menunggu Disposisi', timer resolusi belum jalan.
+     */
+    public function test_operator_forward_stops_response_sla_and_moves_ticket_to_kadiv(): void
+    {
+        Notification::fake();
+        $ticketService = app(TicketService::class);
+
+        $ticket = $ticketService->createTicket([
+            'title' => 'Permintaan Perbaikan Printer',
+            'jenis_pengajuan' => 'Permasalahan',
+            'category_id' => $this->categoryPermasalahan->id,
+            'description' => 'Printer di ruang staf tidak bisa mencetak dan lampu indikator berkedip merah sejak pagi hari ini sehingga pekerjaan tertunda.',
+        ], $this->user);
+
+        $this->assertEquals('Menunggu Verifikasi', $ticket->status);
+        $this->assertNull($ticket->verified_at);
+
+        $ticket = $ticketService->forwardToKadiv($ticket, $this->operator);
+
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+        $this->assertNotNull($ticket->verified_at);
+        $this->assertNotNull($ticket->sla_response_time_minutes);
+        $this->assertEquals('Tepat Waktu', $ticket->sla_response_status);
+        $this->assertNull($ticket->sla_resolution_start_at);
+
+        Notification::assertSentTo($this->kadiv, TicketDispositionRequestedNotification::class);
+    }
+
+    /**
+     * 7. Alur disposisi Kadiv end-to-end via HTTP:
+     * User buat -> Operator teruskan ke Kadiv -> Kadiv Setuju ke Bagian ->
+     * Bagian terima -> Bagian selesai -> User konfirmasi tutup.
+     */
+    public function test_kadiv_disposition_full_workflow_via_http(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $ticketService->createTicket([
+            'title' => 'AC Ruang Kerja Mati Total',
+            'jenis_pengajuan' => 'Permasalahan',
+            'category_id' => $this->categoryPermasalahan->id,
+            'description' => 'Unit AC di ruang staf operasional lantai 2 tiba-tiba mati total dan mengeluarkan bau hangus sejak pagi hari ini sehingga ruangan menjadi panas dan tidak kondusif.',
+        ], $this->user);
+
+        // Operator teruskan ke Kadiv (tanpa memilih bagian)
+        $responseForward = $this->actingAs($this->operator)
+            ->put(route('tickets.update', $ticket), [
+                'notes' => 'Berkas dan isian sudah sesuai.',
+            ]);
+        $responseForward->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+        $this->assertNull($ticket->department_id);
+        $this->assertNotNull($ticket->verified_at);
+
+        // Kadiv Setuju dan teruskan ke Bagian Umum
+        $responseDisposition = $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'disposition_reason' => 'Disetujui, segera ditindaklanjuti.',
+                'department_id' => 1,
+            ]);
+        $responseDisposition->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertEquals('Didistribusikan', $ticket->status);
+        $this->assertEquals(1, $ticket->department_id);
+        $this->assertEquals('Setuju', $ticket->disposition_decision);
+        $this->assertEquals($this->kadiv->id, $ticket->disposition_by);
+        $this->assertNotNull($ticket->sla_resolution_start_at);
+        $this->assertNotNull($ticket->sla_resolution_due_at);
+
+        // Bagian terima dan selesaikan
+        $this->actingAs($this->bagianUmum)->post(route('tickets.accept', $ticket))->assertRedirect();
+        $ticket->refresh();
+        $this->assertEquals('Dalam Proses', $ticket->status);
+
+        $this->actingAs($this->bagianUmum)->post(route('tickets.complete', $ticket), [
+            'notes' => 'Perbaikan selesai.',
+        ])->assertRedirect();
+        $ticket->refresh();
+        $this->assertEquals('Selesai', $ticket->status);
+
+        $this->actingAs($this->user)->post(route('tickets.confirm-close', $ticket), [
+            'rating' => 5,
+        ])->assertRedirect();
+        $ticket->refresh();
+        $this->assertEquals('Ditutup Pemohon', $ticket->status);
+    }
+
+    /**
+     * 8. Kadiv Tolak: pemohon diberi notifikasi beserta alasan,
+     * timer SLA resolusi TIDAK berjalan.
+     */
+    public function test_kadiv_reject_notifies_pemohon_and_does_not_start_resolution_sla(): void
+    {
+        Notification::fake();
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $ticketService->giveDisposition($ticket, $this->kadiv, [
+            'decision' => 'Tolak',
+            'disposition_reason' => 'Di luar kewenangan operasional.',
+        ]);
+
+        $ticket->refresh();
+        $this->assertEquals('Ditolak', $ticket->status);
+        $this->assertEquals('Tolak', $ticket->disposition_decision);
+        $this->assertEquals('Di luar kewenangan operasional.', $ticket->disposition_reason);
+        $this->assertNull($ticket->sla_resolution_start_at);
+
+        Notification::assertSentTo($this->user, TicketRejectedNotification::class, function ($notification) {
+            return str_contains($notification->reason, 'Di luar kewenangan operasional.');
+        });
+    }
+
+    /**
+     * 9. Kadiv Pending: pemohon diberi notifikasi beserta alasan,
+     * timer SLA resolusi TIDAK berjalan.
+     */
+    public function test_kadiv_pending_notifies_pemohon_and_does_not_start_resolution_sla(): void
+    {
+        Notification::fake();
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $ticketService->giveDisposition($ticket, $this->kadiv, [
+            'decision' => 'Pending',
+            'disposition_reason' => 'Menunggu kelengkapan data pendukung.',
+        ]);
+
+        $ticket->refresh();
+        $this->assertEquals('Dipending', $ticket->status);
+        $this->assertEquals('Pending', $ticket->disposition_decision);
+        $this->assertNull($ticket->sla_resolution_start_at);
+
+        Notification::assertSentTo($this->user, TicketPendingNotification::class, function ($notification) {
+            return str_contains($notification->reason, 'Menunggu kelengkapan data pendukung.');
+        });
+    }
+
+    /**
+     * 10. Kadiv bisa disposisi ulang tiket Dipending menjadi Setuju,
+     * dan timer SLA resolusi baru jalan sekali saja.
+     */
+    public function test_kadiv_can_re_dispose_pending_ticket(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $ticketService->giveDisposition($ticket, $this->kadiv, [
+            'decision' => 'Pending',
+            'disposition_reason' => 'Menunggu kelengkapan data pendukung.',
+        ]);
+        $ticket->refresh();
+        $this->assertEquals('Dipending', $ticket->status);
+        $this->assertNull($ticket->sla_resolution_start_at);
+
+        $ticketService->giveDisposition($ticket, $this->kadiv, [
+            'decision' => 'Setuju',
+            'disposition_reason' => 'Data sudah lengkap, lanjut.',
+            'department_id' => 1,
+        ]);
+
+        $ticket->refresh();
+        $this->assertEquals('Didistribusikan', $ticket->status);
+        $this->assertEquals(1, $ticket->department_id);
+        $this->assertNotNull($ticket->sla_resolution_start_at);
+    }
+
+    /**
+     * 11. Operator tidak bisa memberi disposisi, Kadiv tidak bisa meneruskan tiket.
+     */
+    public function test_operator_cannot_dispose_and_kadiv_cannot_forward(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        // Operator mencoba disposisi -> 403
+        $this->actingAs($this->operator)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'disposition_reason' => 'Coba disposisi oleh operator.',
+                'department_id' => 1,
+            ])->assertForbidden();
+
+        // Kadiv mencoba update ala operator -> 403
+        $ticket2 = $ticketService->createTicket([
+            'title' => 'Permintaan Perbaikan Printer',
+            'jenis_pengajuan' => 'Permasalahan',
+            'category_id' => $this->categoryPermasalahan->id,
+            'description' => 'Printer di ruang staf tidak bisa mencetak dan lampu indikator berkedip merah sejak pagi hari ini sehingga pekerjaan tertunda.',
+        ], $this->user);
+
+        $this->actingAs($this->kadiv)
+            ->put(route('tickets.update', $ticket2), [
+                'status' => 'Menunggu Disposisi',
+                'notes' => 'Coba teruskan oleh kadiv.',
+            ])->assertForbidden();
+    }
+
+    /**
+     * 12. Kadiv Setuju tanpa memilih bagian ditolak validasi.
+     */
+    public function test_kadiv_approve_without_department_fails_validation(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $response = $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'disposition_reason' => 'Disetujui tanpa bagian.',
+            ]);
+
+        $response->assertSessionHasErrors('department_id');
+
+        $ticket->refresh();
+        $this->assertEquals('Menunggu Disposisi', $ticket->status);
+        $this->assertNull($ticket->sla_resolution_start_at);
+    }
+
+    /**
+     * 13. File disposisi: pemohon tidak bisa akses (403), operator bisa unduh (200).
+     */
+    public function test_disposition_file_hidden_from_pemohon_but_visible_to_operator(): void
+    {
+        $ticketService = app(TicketService::class);
+
+        $ticket = $this->makeTicketAwaitingDisposition($ticketService);
+
+        $file = UploadedFile::fake()->create('disposisi-kadiv.pdf', 50, 'application/pdf');
+
+        $this->actingAs($this->kadiv)
+            ->post(route('tickets.disposition', $ticket), [
+                'decision' => 'Setuju',
+                'disposition_reason' => 'Disetujui, file disposisi terlampir.',
+                'department_id' => 1,
+                'disposition_file' => $file,
+            ])->assertRedirect();
+
+        $ticket->refresh();
+        $this->assertNotNull($ticket->disposition_file_path);
+        $this->assertEquals('disposisi-kadiv.pdf', $ticket->disposition_file_name);
+        Storage::disk('public')->assertExists($ticket->disposition_file_path);
+
+        // Pemohon (pemilik tiket) tetap tidak bisa membuka/mengunduh
+        $this->actingAs($this->user)
+            ->get(route('tickets.disposition-file', $ticket))
+            ->assertForbidden();
+        $this->actingAs($this->user)
+            ->get(route('tickets.disposition-file.download', $ticket))
+            ->assertForbidden();
+
+        // Operator bisa mengunduh
+        $this->actingAs($this->operator)
+            ->get(route('tickets.disposition-file.download', $ticket))
+            ->assertStatus(200);
     }
 }
