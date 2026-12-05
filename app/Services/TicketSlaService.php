@@ -293,7 +293,7 @@ class TicketSlaService
     }
 
     /**
-     * Hitung batas akhir (due date) SLA Resolusi dari waktu disposisi Kadiv disetujui.
+     * Hitung batas akhir (due date) SLA Resolusi dari waktu disetujui Kabag.
      */
     public function calculateResolutionDueAt(Carbon $startAt, int $resolutionHours): Carbon
     {
@@ -411,7 +411,7 @@ class TicketSlaService
                 'is_resolved'         => false,
                 'is_overdue'          => false,
                 'is_warning'          => false,
-                'status'              => 'Menunggu Disposisi Kadiv',
+                'status'              => 'Menunggu Persetujuan Kabag',
                 'target_hours'        => $targetHours,
                 'start_at'            => null,
                 'due_at'              => null,
@@ -465,7 +465,7 @@ class TicketSlaService
             ];
         }
 
-        // Tiket sedang berjalan (disetujui Kadiv & dalam penanganan staf)
+        // Tiket sedang berjalan (disetujui Kabag & dalam penanganan staf)
         $now = now();
         $isWaitingStart = $now->lt($startAt);
         $elapsedMinutes = $isWaitingStart ? 0 : $this->calculateWorkingMinutesBetween($startAt, $now);
