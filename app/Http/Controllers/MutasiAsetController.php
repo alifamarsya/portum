@@ -436,7 +436,7 @@ class MutasiAsetController extends Controller
             abort(404, 'Dokumen lampiran tidak ditemukan.');
         }
 
-        return response()->file(Storage::disk('public')->path($mutasi->dokumen));
+        return Storage::disk('public')->response($mutasi->dokumen);
     }
 
     /**
@@ -451,7 +451,7 @@ class MutasiAsetController extends Controller
         $ext = pathinfo($mutasi->dokumen, PATHINFO_EXTENSION);
         $downloadName = 'Dokumen_' . $mutasi->no_mutasi . '.' . $ext;
 
-        return response()->download(Storage::disk('public')->path($mutasi->dokumen), $downloadName);
+        return Storage::disk('public')->download($mutasi->dokumen, $downloadName);
     }
 
     /**

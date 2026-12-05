@@ -636,7 +636,7 @@ class TicketController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada server.');
         }
 
-        return response()->file(Storage::disk('public')->path($attachment->file_path));
+        return Storage::disk('public')->response($attachment->file_path);
     }
 
     /**
@@ -677,7 +677,7 @@ class TicketController extends Controller
             abort(404, 'Berkas lampiran tidak ditemukan pada server.');
         }
 
-        return response()->file(Storage::disk('public')->path($ticket->attachment_path));
+        return Storage::disk('public')->response($ticket->attachment_path);
     }
 
     /**
@@ -714,7 +714,7 @@ class TicketController extends Controller
             abort(404, 'Berkas disposisi tidak ditemukan pada server.');
         }
 
-        return response()->file(Storage::disk('public')->path($ticket->disposition_file_path));
+        return Storage::disk('public')->response($ticket->disposition_file_path);
     }
 
     /**
