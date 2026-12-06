@@ -12,6 +12,10 @@ return Application::configure(basePath: dirname(__DIR__))
         commands: __DIR__.'/../routes/console.php',
     )
     ->withMiddleware(function (Middleware $middleware) {
+        // Railway (dan Laravel Cloud) berada di belakang proxy: percayai
+        // header X-Forwarded-* agar URL/HTTPS dan login tetap benar.
+        $middleware->trustProxies(at: '*');
+
         // Alias dipakai di route: ->middleware('permission:aset_logistik,write')
         $middleware->alias([
             'permission' => CheckModulePermission::class,
